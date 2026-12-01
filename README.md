@@ -36,6 +36,17 @@ at most 6 lines: value and change (EUR and %), trades and costs, max drawdown so
 monthly purchase (`mittarit.passiiviset`), and one sentence on what the agent did. `--viikko` adds the weekly summary
 (who is ahead, worst day, how often the daily trade limit was hit). Tests: `test_salkkuraportti.py`.
 
+## Mirror portfolio (peili)
+
+`python3 peili.py [--hae-korko] [--ei-tg]` simulates, on paper only, a portfolio with the same weights as the owner's real one
+(USDC 77 %, BNB 16 %, SOL 6 %, BTC 1 %, start 10 000 USDT on 2026-10-15) and compares three ways from the same starting point:
+(a) buy and hold, (b) buy and hold + simulated flexible Simple Earn interest on the stablecoin part, and (c) rule-based management:
+rebalance when any weight drifts more than 5 percentage points or when the calendar month changes, and a 20 % max drawdown limit
+(everything to USDC, locked). No leverage, no futures, no LLM, no keys. The interest rate is read from Binance's public
+Simple Earn calculator endpoint and logged with its date (`--hae-korko`, `/srv/kauppa/data/peili_korko.jsonl`).
+The simulation is recomputed from market data on every run (deterministic, no portfolio database). The weekly report
+(`analyysi/seuranta/seuranta.py`) prints the same three comparisons. Tests: `test_peili.py`.
+
 ## Tests
 
 ```
