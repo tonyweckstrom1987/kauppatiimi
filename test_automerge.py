@@ -163,9 +163,15 @@ class BotinForkkiTesti(unittest.TestCase):
         self.assertTrue(am.arvioi(PR, [tied("a%d.py" % i, changes=1) for i in range(am.MAX_TIEDOSTOA)], OK)[0])
 
 
+WORKFLOW = pathlib.Path(__file__).resolve().parent / ".github" / "workflows" / "automerge.yml"
+
+
+# Julkaisupaketista (julkaise.sh normalisoi) .github poistetaan, joten kontissa tiedostoa ei ole.
+# Testi ajetaan repossa ja CI:ssa, joissa tiedosto on aina olemassa.
+@unittest.skipUnless(WORKFLOW.exists(), ".github puuttuu (julkaisupaketti)")
 class WorkflowTesti(unittest.TestCase):
     def test_workflow_ei_lataa_pr_koodia_ja_rajaa_kommentin(self):
-        teksti = (pathlib.Path(__file__).resolve().parent / ".github" / "workflows" / "automerge.yml").read_text()
+        teksti = WORKFLOW.read_text()
         self.assertIn("pull_request_target", teksti)
         self.assertIn("issue_comment", teksti)
         self.assertIn("github.event.comment.user.login == 'agenttifirma-bot'", teksti)
