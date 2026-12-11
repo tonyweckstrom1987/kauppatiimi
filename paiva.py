@@ -24,6 +24,7 @@ import silmukka
 import taulukko
 import tapahtumat
 import tarkistus
+import toteutuneet
 
 PV = 86400000
 
@@ -123,7 +124,17 @@ def aja_paiva(paiva, malli, markkina, sal, env, hae_llm=None, malli_avain=None):
     ehdotus = tasapainotus.suodata(sal, markkina, paiva, ehdotus, sallitut)   # koe 1: tasapainotustiheys (oletus pois)
     sim = salkku.suorita_paiva(sal, markkina, paiva, ehdotus, sallitut)
     tulos["sim"] = sim
+    tulos["toteutuneet"] = _kirjaa_toteutuneet(sal)
     return tulos
+
+
+def _kirjaa_toteutuneet(sal):
+    """FIFO-tulos jokaisesta myynnista tauluun toteutuneet (toteutuneet.py). Palauttaa uusien rivien maaran tai
+    virheen tyypin nimen. Kaupat on jo tallennettu, joten kirjausvirhe ei kaada ajoa vaan nakyy raportissa."""
+    try:
+        return toteutuneet.kirjaa(sal)
+    except Exception as e:   # mika tahansa kirjausvirhe: kaupat on jo tallennettu, raportti ei saa kadota
+        return type(e).__name__
 
 
 def _kirjaa_tapahtuma(sal, paiva, ryhma, malli, t, kesto):
@@ -189,7 +200,20 @@ def raportti(tulos, sal, markkina):
         rivit.append(verorap.rivi(kaupat, tulos["paiva"][:4]))
     except sqlite3.Error as e:
         rivit.append("Realisoitunut tulos: ei saatavilla (%s)" % type(e).__name__)
+    if "toteutuneet" in tulos:
+        rivit.append(toteutuneet_rivi(tulos["toteutuneet"], sal, tulos["paiva"][:4]))
     return "\n".join(rivit)
+
+
+def toteutuneet_rivi(kirjattu, sal, vuosi):
+    """Raporttirivi taulusta toteutuneet. kirjattu: uusien rivien maara tai virheen tyypin nimi."""
+    if isinstance(kirjattu, str):
+        return "Toteutuneet (FIFO): kirjaus epaonnistui (%s)" % kirjattu
+    try:
+        n, summa = toteutuneet.vuosisumma(sal, vuosi)
+    except sqlite3.Error as e:
+        return "Toteutuneet (FIFO): ei saatavilla (%s)" % type(e).__name__
+    return "Toteutuneet (FIFO) %s: %+.2f USDT, myynteja %d (uusia kirjattu %d)" % (vuosi, summa, n, kirjattu)
 
 
 def main():
