@@ -24,8 +24,11 @@ import silmukka
 import taulukko
 import tapahtumat
 import tarkistus
+import toteutuneet
 
 PV = 86400000
+LLM_SYYT = {"LLMVirhe": "LLM-virhe", "Vastausvirhe": "LLM-vastausvirhe"}   # paivan syy, kun ehdotus puuttuu LLM-kutsun epaonnistumisen takia
+HALYTYS_AVAIN = "llm_halytys_pvm"   # salkun tila-taulussa: vuorokausi (UTC), jolta LLM-halytys on jo lahetetty
 
 
 def _ms(p):
@@ -77,7 +80,7 @@ def _kirjaa_kriitikko(sal, paiva, painot, kritiikki):
 
 def aja_paiva(paiva, malli, markkina, sal, env, hae_llm=None, malli_avain=None):
     """Ajaa yhden simulaatiopaivan. Palauttaa raporttidictin. Fail closed: virhe = ei kauppoja, tila sailyy."""
-    tulos = {"paiva": paiva.isoformat(), "malli": malli, "analyytikko": None, "kriitikko": None, "virhe": None}
+    tulos = {"paiva": paiva.isoformat(), "malli": malli, "analyytikko": None, "kriitikko": None, "virhe": None, "syy": None}
     btc_edell = markkina.execute("SELECT 1 FROM hinnat WHERE symbol='BTCUSDT' AND ts=?", (_ms(paiva) - PV,)).fetchone()
     if not btc_edell:
         raise salkku.Datavirhe("BTC-data puuttuu paivalta ennen %s" % paiva)
@@ -115,6 +118,7 @@ def aja_paiva(paiva, malli, markkina, sal, env, hae_llm=None, malli_avain=None):
             if getattr(e, "kaytto", None) is not None:
                 _kirjaa_kutsu(sal, paiva, rooli, malli, e.kaytto)   # kelvoton vastaus kuluttaa silti paivakiintiota
             tulos["virhe"] = "%s: %s" % (type(e).__name__, e)
+            tulos["syy"] = LLM_SYYT.get(type(e).__name__)
             ehdotus = None
     if konsensus.kaytossa():   # oletus pois (KAUPPA_KONSENSUS=1): kauppa vain jos toinen malli on samaa mieltä
         toinen = {"flash": "pro", "pro": "flash"}.get(malli_avain)
@@ -123,7 +127,17 @@ def aja_paiva(paiva, malli, markkina, sal, env, hae_llm=None, malli_avain=None):
     ehdotus = tasapainotus.suodata(sal, markkina, paiva, ehdotus, sallitut)   # koe 1: tasapainotustiheys (oletus pois)
     sim = salkku.suorita_paiva(sal, markkina, paiva, ehdotus, sallitut)
     tulos["sim"] = sim
+    tulos["toteutuneet"] = _kirjaa_toteutuneet(sal)
     return tulos
+
+
+def _kirjaa_toteutuneet(sal):
+    """FIFO-tulos jokaisesta myynnista tauluun toteutuneet (toteutuneet.py). Palauttaa uusien rivien maaran tai
+    virheen tyypin nimen. Kaupat on jo tallennettu, joten kirjausvirhe ei kaada ajoa vaan nakyy raportissa."""
+    try:
+        return toteutuneet.kirjaa(sal)
+    except Exception as e:   # mika tahansa kirjausvirhe: kaupat on jo tallennettu, raportti ei saa kadota
+        return type(e).__name__
 
 
 def _kirjaa_tapahtuma(sal, paiva, ryhma, malli, t, kesto):
@@ -149,6 +163,31 @@ def passiivirivi(markkina, aloitus, paiva_iso, salkun_tuotto):
         return mittarit.vertailurivi(salkun_tuotto, mittarit.passiiviset(luku["open"], luku["close"], a0, p), (p - a0).days)
     except (sqlite3.Error, ValueError, TypeError) as e:
         return "vs. BTC osta ja pida / DCA: ei saatavilla (%s)" % type(e).__name__
+
+
+def _tanaan():
+    return datetime.now(timezone.utc).date()
+
+
+def halyta_llm(sal, malli, tulos, env_tg, tanaan, laheta=None):
+    """Erillinen Telegram-halytys, kun paivaajon LLM-kutsu epaonnistui. Enintaan yksi per salkku ja vuorokausi (UTC).
+    Merkinta tallennetaan vain onnistuneen lahetyksen jalkeen, joten epaonnistunut lahetys yritetaan seuraavassa ajossa.
+    Palauttaa True, jos halytys lahti. Ei koskaan kaada ajoa."""
+    if not tulos.get("syy"):
+        return False
+    try:
+        if salkku._hae(sal, HALYTYS_AVAIN) == tanaan.isoformat():
+            return False
+        msg = ("Kauppatiimi HALYTYS (%s): %s paivalla %s, ei kauppoja (%s). "
+               "Tarkista LLM-yhteys; seuraava halytys aikaisintaan huomenna." % (malli, tulos["syy"], tulos["paiva"], tulos["virhe"]))
+        print(msg)
+        if not (laheta or notify.laheta)(msg, env_tg):
+            return False
+        salkku._aseta(sal, HALYTYS_AVAIN, tanaan.isoformat())
+        return True
+    except Exception as e:   # halytys ei saa kaataa ajoa
+        print("LLM-halytys epaonnistui: %s" % type(e).__name__)
+        return False
 
 
 def raportti(tulos, sal, markkina):
@@ -189,7 +228,20 @@ def raportti(tulos, sal, markkina):
         rivit.append(verorap.rivi(kaupat, tulos["paiva"][:4]))
     except sqlite3.Error as e:
         rivit.append("Realisoitunut tulos: ei saatavilla (%s)" % type(e).__name__)
+    if "toteutuneet" in tulos:
+        rivit.append(toteutuneet_rivi(tulos["toteutuneet"], sal, tulos["paiva"][:4]))
     return "\n".join(rivit)
+
+
+def toteutuneet_rivi(kirjattu, sal, vuosi):
+    """Raporttirivi taulusta toteutuneet. kirjattu: uusien rivien maara tai virheen tyypin nimi."""
+    if isinstance(kirjattu, str):
+        return "Toteutuneet (FIFO): kirjaus epaonnistui (%s)" % kirjattu
+    try:
+        n, summa = toteutuneet.vuosisumma(sal, vuosi)
+    except sqlite3.Error as e:
+        return "Toteutuneet (FIFO): ei saatavilla (%s)" % type(e).__name__
+    return "Toteutuneet (FIFO) %s: %+.2f USDT, myynteja %d (uusia kirjattu %d)" % (vuosi, summa, n, kirjattu)
 
 
 def main():
@@ -247,6 +299,8 @@ def main():
             if not a.ei_tg: notify.laheta(msg, env_tg)
             return 2
         _kirjaa_tapahtuma(sal, p, a.malli, malli, t, time.monotonic() - alkoi)
+        if not a.ei_tg:
+            halyta_llm(sal, malli, t, env_tg, _tanaan())
         msg = raportti(t, sal, markkina)
         print(msg)
         if not a.ei_tg:

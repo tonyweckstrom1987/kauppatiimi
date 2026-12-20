@@ -152,6 +152,30 @@ class TapaB(unittest.TestCase):
             self.assertAlmostEqual(b["tuotto"], 7 / 3.006 - 1, places=9)
 
 
+class Laskentatapa(unittest.TestCase):
+    def teksti(self):
+        with tempfile.TemporaryDirectory() as d:
+            rakenna(d, 20)
+            return s.muotoile(s.laske(d), "x")
+
+    def test_rivi_on_raportissa(self):
+        teksti = self.teksti()
+        self.assertIn("Vertailujen laskentatapa:", teksti)
+        self.assertIn("avaushinta", teksti)
+        self.assertIn("p\u00e4\u00e4t\u00f6shinta", teksti)
+
+    def test_kulun_prosentti_seuraa_vakiota(self):
+        vanha = s.KULU
+        try:
+            for arvo in (vanha, 0.005):
+                s.KULU = arvo
+                rivi = [r for r in self.teksti().splitlines() if r.startswith("Vertailujen laskentatapa:")]
+                self.assertEqual(len(rivi), 1)
+                self.assertIn("kulu %.2f %% per osto" % (arvo * 100), rivi[0])
+        finally:
+            s.KULU = vanha
+
+
 class Kokonaisuus(unittest.TestCase):
     def test_lyhyt_jakso_ei_valia(self):
         with tempfile.TemporaryDirectory() as d:
@@ -356,6 +380,45 @@ class Tuoreus(unittest.TestCase):
             teksti, ika = s.tuoreus(d)
             self.assertIsNone(ika)
             self.assertIn("tuntematon", teksti)
+
+
+class Peiliosio(unittest.TestCase):
+    """Viikkoseurannan peilisalkkuosio (peili.py): kolme vertailua, viikkoluvut ja vientihakemiston korkoloki."""
+
+    def _markkina(self, d, paivia):
+        import peili
+        m = sqlite3.connect(d + "/markkina.db")
+        m.execute("create table hinnat (symbol text, ts integer, open real, high real, low real,"
+                  " close real, volume real, quote_volume real, kaupat integer)")
+        for i in range(paivia):
+            p = peili.ALKU + timedelta(days=i)
+            for sym, h in (("BTCUSDT", 50000.0), ("BNBUSDT", 500.0 * (1.5 if i >= 3 else 1.0)), ("SOLUSDT", 100.0)):
+                m.execute("insert into hinnat values (?,?,?,?,?,?,0,0,0)", (sym, s.ms(p), h, h, h, h))
+        m.commit()
+        m.close()
+        return peili
+
+    def test_osio_kolme_vertailua_ja_korkoloki(self):
+        with tempfile.TemporaryDirectory() as d:
+            peili = self._markkina(d, 10)
+            with open(d + "/peili_korko.jsonl", "w") as f:
+                f.write('{"paiva": "2026-10-15", "perus": 0.03, "porrastus": [], "lahde": "vienti"}\n')
+            rivit = s.peili_osio(d, peili.ALKU + timedelta(days=30))
+        teksti = "\n".join(rivit)
+        for osa in ("(a) pito", "(b) pito+korko", "(c) hoito", "Korko USDC: 3.00 %", "vienti",
+                    "tasapainotukset: 2026-10-18", "p\u00e4ivi\u00e4 10", "pudotusraja 20 %",
+                    "mittari: voittaa Earn ja pidon "):
+            self.assertIn(osa, teksti)
+
+    def test_osio_ei_kaada_raporttia_ilman_dataa(self):
+        with tempfile.TemporaryDirectory() as d:
+            rakenna(d, 40)
+            self.assertEqual(s.peili_osio(d, ALKU + timedelta(days=39)), ["Peilisalkku: ei hintadataa"])
+            self.assertEqual(s.peili_osio(d + "/puuttuu", ALKU)[0][:33], "Peilisalkku: ei saatavilla (Opera")
+            ulos = io.StringIO()
+            with redirect_stdout(ulos):
+                self.assertEqual(s.main([d]), 0)
+            self.assertIn("Peilisalkku: ei hintadataa", ulos.getvalue())
 
 
 if __name__ == "__main__":

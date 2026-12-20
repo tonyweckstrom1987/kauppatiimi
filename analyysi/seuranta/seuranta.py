@@ -16,6 +16,7 @@ Passiiviset (kulumalli kuten kauppatiimilla: 0,1 % kulu + 0,1 % slippage per ost
     talletettu raha on mukana: tuotto = arvo / talletetut - 1, pudotus lasketaan
     pelkan sijoitetun arvon sarjasta (kateista ei ole vakuutena).
 """
+import os
 import random
 import sqlite3
 import sys
@@ -285,6 +286,21 @@ def pp(x):
     return "%+.2f %%" % (x * 100)
 
 
+def laskentatapa():
+    """Vertailujen laskentatapa raporttiin. Kulu luetaan vakiosta KULU."""
+    kulu = "%.2f %%" % (KULU * 100)
+    return [
+        "Vertailujen laskentatapa: ostohinta = ostop\u00e4iv\u00e4n avaushinta + kulu %s per osto (KULU); "
+        "arvostus = p\u00e4iv\u00e4n p\u00e4\u00e4t\u00f6shinta, loppuarvo jakson viimeisen p\u00e4iv\u00e4n p\u00e4\u00e4t\u00f6shinta; "
+        "myyntikulua ei v\u00e4hennet\u00e4." % kulu,
+        "  Ostohetki vertailuittain: osta ja pida = jakson 1. p\u00e4iv\u00e4, koko p\u00e4\u00e4oma; "
+        "p\u00e4\u00e4oman jako erin ja jatkuva s\u00e4\u00e4st\u00f6 = kunkin kalenterikuukauden 1. jakson p\u00e4iv\u00e4; "
+        "B = jakson 1. p\u00e4iv\u00e4 ja sen j\u00e4lkeen %d pv v\u00e4lein." % VALI_B,
+        "  Tuoton jakaja: s\u00e4\u00e4st\u00f6ss\u00e4 talletetut eik\u00e4 koko p\u00e4\u00e4oma, muissa jakson alun p\u00e4\u00e4oma (kassa mukana). "
+        "Salkkujen tuotto on salkun oma arvosarja kannasta.",
+    ]
+
+
 def muotoile(t, tuoreus_teksti):
     rivit = []
     rivit.append("Paperisalkkujen seuranta (vain prosentteja, ei sijoitusneuvo)")
@@ -292,6 +308,7 @@ def muotoile(t, tuoreus_teksti):
     rivit.append("Jakso: %s .. %s, p\u00e4ivi\u00e4 %d (tavoite v\u00e4hint\u00e4\u00e4n %d, arvio t\u00e4yttymisest\u00e4 %s)" % (
         t["alku"], t["loppu"], t["paivia"], TAVOITE_PAIVAT,
         t["alku"] + timedelta(days=TAVOITE_PAIVAT - 1)))
+    rivit.extend(laskentatapa())
     for s in t["salkut"]:
         rivit.append("")
         rivit.append("%s: tuotto kulujen j\u00e4lkeen %s, suurin pudotus %.2f %%" % (
@@ -317,6 +334,57 @@ def muotoile(t, tuoreus_teksti):
     if t["paivia"] < TAVOITE_PAIVAT:
         rivit.append("Johtop\u00e4\u00e4t\u00f6ksi\u00e4 ei tehd\u00e4: p\u00e4ivi\u00e4 %d/%d." % (t["paivia"], TAVOITE_PAIVAT))
     return "\n".join(rivit)
+
+
+VIIKKO_PV = 7
+
+
+def _peili_moduuli():
+    """Tuo repon juuren peili.py:n myos, kun skripti ajetaan polulla (python3 -I ...): -I jattaa juuren pois polusta."""
+    juuri = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    if juuri not in sys.path:
+        sys.path.append(juuri)
+    import peili
+    return peili
+
+
+def peili_osio(hakemisto, loppu):
+    """Peilisalkun kolme vertailua (pito, pito + korko, hoito) aloituspaivasta paivaan loppu seka viimeiset 7 paivaa.
+    Lukee markkina.db:n vain luku -tilassa ja korkolokin hakemisto/peili_korko.jsonl, jos se on vietu (muuten oletuskorko).
+    Ei kaada raporttia: virhe -> yksi rivi, jossa vain virheen tyyppi."""
+    try:
+        peili = _peili_moduuli()
+        c = avaa(hakemisto, "markkina.db")
+        try:
+            hinnat = peili.lue_hinnat(c, peili.ALKU, loppu)
+        finally:
+            c.close()
+        viim = peili.viimeinen_paiva(hinnat)
+        if viim is None or viim < peili.ALKU:
+            return ["Peilisalkku: ei hintadataa"]
+        loppu = min(loppu, viim)
+        t = peili.vertaa(hinnat, peili.ALKU, loppu, peili.lue_korot(os.path.join(hakemisto, "peili_korko.jsonl")))
+    except Exception as e:   # erillinen osio: muu raportti tulostuu silti
+        return ["Peilisalkku: ei saatavilla (%s)" % type(e).__name__]
+    viikko_alku = (loppu - timedelta(days=VIIKKO_PV - 1)).isoformat()
+    rivit = ["Peilisalkku (paperi, Tonyn osuudet USDC 77 / BNB 16 / SOL 6 / BTC 1 %%), %s .. %s, p\u00e4ivi\u00e4 %d" % (
+        peili.ALKU, loppu, len(t["a"]["arvot"]) - 1),
+        "  %-14s %10s %10s %10s %8s %8s %10s" % ("tapa", "tuotto", "viikko", "pudotus", "kaupat", "viikolla", "kulut")]
+    for avain, _n, _h, _k in peili.VERTAILUT:
+        r = t[avain]
+        v = r["arvot"]
+        vk = v[-1] / v[-1 - VIIKKO_PV] - 1 if len(v) > VIIKKO_PV else None
+        rivit.append("  %-14s %10s %10s %9.2f%% %8d %8d %7.2f USDT" % (
+            "(%s) %s" % (avain, r["nimi"]), pp(r["tuotto"]), "?" if vk is None else pp(vk), r["pudotus"] * 100,
+            r["kaupat"], sum(1 for k in r["kauppaloki"] if k[0] >= viikko_alku), r["kulut"]))
+    c = t["c"]
+    rivit.append("  hoito vs pito %+.2f pp, vs pito + korko %+.2f pp; tasapainotukset: %s; pudotusraja %.0f %%: %s" % (
+        100 * (c["tuotto"] - t["a"]["tuotto"]), 100 * (c["tuotto"] - t["b"]["tuotto"]),
+        ", ".join(c["tasapainotukset"]) or "ei (vain aloitusosto)", peili.MAX_PUDOTUS * 100,
+        ("laukesi " + c["jarru"]) if c["jarru"] else "ei lauennut"))
+    rivit.append("  " + peili.mittaririvi(t, "kyll\u00e4"))
+    rivit.append("  " + peili.korkorivi(t))
+    return rivit
 
 
 def jasenna(argv):
@@ -345,6 +413,8 @@ def main(argv):
         return 1
     teksti, _ = tuoreus(hakemisto)
     print(muotoile(t, teksti))
+    print("")
+    print("\n".join(peili_osio(hakemisto, t["loppu"])))
     return 0
 
 
