@@ -1,0 +1,12 @@
+[Unit]
+Description=Kauppatiimi: saantosalkun kayttokoe joka paiva
+
+[Timer]
+# UTC. Paivittainen ajo (kauppa-ajo.timer) alkaa 09:10 ja lataa ensin hinnat (lataa.py), joten 09:40 nakee
+# eilisen kynttilan. Jos jonkin kolikon kynttila puuttuu viela, ajo odottaa sita seuraavaan paivaan.
+OnCalendar=*-*-* 09:40:00
+Persistent=true
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

@@ -71,6 +71,22 @@ and an alert; an allocation older than 9 days means hold, no new buys and an ale
 5 percentage points from the (risk-clipped) target. `--tarkista FILE` validates a file. The weekly report
 (`analyysi/seuranta/seuranta.py`) compares claude, flash, pro and BTC over the same period. Tests: `test_claude_salkku.py`.
 
+## Rule portfolio operations trial (pre-registered, paper money)
+
+`python3 saantokoe.py --saanto a|b|c [--vertailu] [--ei-tg]` runs one of three pre-registered rules on paper, without an LLM,
+on top of the same simulator as the other paper portfolios (`salkku.suorita_paiva`: same risk limits, fees, slippage and
+emergency brake): (a) BTC when yesterday's close is above its 200-day average, otherwise cash; (b) fixed target weights
+(BTC 15 %, ETH 15 %, cash 70 %), checked once a month, traded only when a weight drifts more than 5 percentage points;
+(c) b, but a coin goes to cash while it is at or below its 200-day average. Parameters are fixed in advance and locked by tests.
+
+The trial measures automation, not which rule is best: did it run every day, was there data, did alerts fire, and were the
+trades made on time. The last day run is the latest day for which every coin of the rule has a candle; a coin whose data
+is more than three days old, a gap of three days or a crash produces an alert. Without `--alku` the first run stores its
+own date (UTC) as the start day, so try it by hand only with a temporary `--salkku-db`. The daily run is idempotent, a missing
+price never causes a trade, and every trade is stored with a one-sentence reason (`kauppa_syy`). A systemd timer template
+and install instructions (proposal, not installed) are in `ajastin-mallit/`. Pre-registration: `docs/esirekisterointi-saantokoe-2027.md`.
+Tests (synthetic data, including a look-ahead test): `test_saantokoe.py`.
+
 ## Tests
 
 ```

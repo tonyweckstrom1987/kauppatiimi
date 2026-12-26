@@ -1,0 +1,20 @@
+[Unit]
+Description=Kauppatiimi: saantosalkun kayttokoe (saannot a, b, c; paperi, ei LLM:aa, raportti ja halytykset Telegramiin)
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=kauppa
+Group=kauppa
+WorkingDirectory=/srv/kauppa/k1
+# Jokainen saanto omaan kantaansa (/srv/kauppa/data/salkku_saanto_<x>.db). '-' = yhden saannon virhe ei esta muita;
+# virhe ja datakatko halyttavat Telegramiin itse (saantokoe.py). Ilman --alku ensimmainen ajo kirjaa alkupaivan.
+ExecStart=-/usr/bin/python3 /srv/kauppa/k1/saantokoe.py --saanto a
+ExecStart=-/usr/bin/python3 /srv/kauppa/k1/saantokoe.py --saanto b
+ExecStart=-/usr/bin/python3 /srv/kauppa/k1/saantokoe.py --saanto c
+TimeoutStartSec=300
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/srv/kauppa/data
