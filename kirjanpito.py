@@ -14,7 +14,13 @@ def fifo(kaupat):
         elif puoli == "SELL":
             jaljella = maara
             meno = 0.0
-            while jaljella > 1e-12:
+            # Maarat vaihtelevat monta kertaluokkaa (esim. PEPE/SHIB miljardeja kpl), joten
+            # liukulukujen pyoristysero osto-erien summan ja erikseen lasketun myyntimaaran
+            # valilla on absoluuttisesti suuri vaikka suhteellisesti olematon. Kynnys on siksi
+            # suhteellinen myyntimaaraan, ei kiintea 1e-12 (joka aiheutti vaaran "myynti yli
+            # omistuksen" -virheen isoilla maarilla).
+            kynnys = abs(maara) * 1e-9 + 1e-12
+            while jaljella > kynnys:
                 if not erat[s]:
                     raise ValueError("myynti yli omistuksen: %s %s" % (s, paiva))
                 era = erat[s][0]
@@ -22,7 +28,7 @@ def fifo(kaupat):
                 meno += ota * era[1]
                 era[0] -= ota
                 jaljella -= ota
-                if era[0] <= 1e-12:
+                if era[0] <= kynnys:
                     erat[s].popleft()
             tulo = maara * hinta - kulu
             ulos.append((paiva, s, maara, tulo, meno, tulo - meno))
