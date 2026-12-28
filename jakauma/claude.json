@@ -1,0 +1,8 @@
+{
+  "versio": 1,
+  "salkku": "claude",
+  "paatetty": "2026-12-28",
+  "paattaja": "pilvi-Claude",
+  "painot": {"BTCUSDT": 0.15, "ETHUSDT": 0.10},
+  "perustelu": "Ensimmainen viikkojakauma, tarkoituksella varovainen perustaso: vain kaksi likvideinta majoria (BTC rajan ylarajalla 15 %, ETH 10 %), yhteensa 25 % sijoitettuna ja 75 % kateista. Ei markkinaennustetta; viikoittain voidaan kasvattaa altistusta tai lisata nimia sen mukaan, miten salkku kayttaytyy flashiin, prohon ja BTC:hen verrattuna. Riskivahti rajaa toteutuksen joka tapauksessa."
+}
